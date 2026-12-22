@@ -30,12 +30,14 @@ fun PitchIndicator(
     ) {
         // 状态文字
         val statusText = when (status) {
+            TunerStatus.WAITING -> "等待琴弦声音"
             TunerStatus.TOO_LOW -> "太低 → 调紧"
             TunerStatus.IN_TUNE -> "准！"
             TunerStatus.TOO_HIGH -> "太高 ← 调松"
         }
 
         val statusColor = when (status) {
+            TunerStatus.WAITING -> DisabledText
             TunerStatus.TOO_LOW -> TunerRed
             TunerStatus.IN_TUNE -> TunerGreen
             TunerStatus.TOO_HIGH -> TunerOrange
@@ -94,6 +96,7 @@ private fun PointerScale(
             // 绘制指针
             val pointerX = width / 2 + (deviation / 50f) * (width / 2)
             val pointerColor = when (status) {
+                TunerStatus.WAITING -> DisabledText
                 TunerStatus.TOO_LOW -> TunerRed
                 TunerStatus.IN_TUNE -> TunerGreen
                 TunerStatus.TOO_HIGH -> TunerOrange

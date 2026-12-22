@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lobsterai.zhongruan_tuner.model.RuanString
 import com.lobsterai.zhongruan_tuner.model.TunerStatus
@@ -33,19 +35,18 @@ fun TunerScreen(
         factory = TunerViewModel.Factory(LocalContext.current.applicationContext as android.app.Application)
     )
 ) {
-    val state by viewModel.state.collectAsState()
+    val state by viewModel.state.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) {
+    LifecycleStartEffect(viewModel) {
         viewModel.startListening()
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
+        onStopOrDispose {
             viewModel.stopListening()
         }
     }
 
-    val pulseScale by animateFloatAsState(
+    val pulseTransition = rememberInfiniteTransition(label = "pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.7f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(1500, easing = EaseInOut),
@@ -111,7 +112,6 @@ fun TunerScreen(
                 frequency = state.detectedFrequency,
                 pitchName = state.detectedPitch,
                 status = state.status,
-                deviation = state.deviation,
                 pulseScale = pulseScale
             )
 
@@ -125,14 +125,13 @@ fun TunerScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             StatusTextModern(
-                status = state.status,
-                deviation = state.deviation
+                status = state.status
             )
 
             Spacer(modifier = Modifier.weight(1f))
 
             Text(
-                text = "弹响琵琶弦开始调音",
+                text = "拨动琴弦开始调音",
                 fontSize = 12.sp,
                 color = Color.Gray.copy(alpha = 0.4f),
                 modifier = Modifier.padding(bottom = 16.dp)
@@ -250,10 +249,10 @@ fun TunerDisplayModern(
     frequency: Float?,
     pitchName: String?,
     status: TunerStatus,
-    deviation: Float,
     pulseScale: Float
 ) {
     val statusColor = when (status) {
+        TunerStatus.WAITING -> Color.Gray
         TunerStatus.IN_TUNE -> TunerGreen
         TunerStatus.TOO_LOW -> TunerRed
         TunerStatus.TOO_HIGH -> TunerOrange
@@ -304,6 +303,7 @@ fun PointerModern(
     status: TunerStatus
 ) {
     val pointerColor = when (status) {
+        TunerStatus.WAITING -> Color.Gray
         TunerStatus.IN_TUNE -> TunerGreen
         TunerStatus.TOO_LOW -> TunerRed
         TunerStatus.TOO_HIGH -> TunerOrange
@@ -324,36 +324,39 @@ fun PointerModern(
         Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
             val centerX = size.width / 2
             val centerY = size.height / 2
+            val maxOffset = maxOf(0f, minOf(100.dp.toPx(), size.width / 2 - 9.dp.toPx()))
+            val tickSpacing = maxOffset / 5f
 
             drawLine(
                 color = TunerGreen,
-                start = Offset(centerX, centerY - 20),
-                end = Offset(centerX, centerY + 20),
+                start = Offset(centerX, centerY - 20.dp.toPx()),
+                end = Offset(centerX, centerY + 20.dp.toPx()),
                 strokeWidth = 3.dp.toPx()
             )
 
             for (i in -5..5) {
                 if (i != 0) {
-                    val x = centerX + (i * 20)
+                    val x = centerX + (i * tickSpacing)
                     val isMark = i % 5 == 0
                     drawLine(
                         color = Color.Gray.copy(alpha = 0.5F),
-                        start = Offset(x, centerY - if (isMark) 15f else 8f),
-                        end = Offset(x, centerY + if (isMark) 15f else 8f),
-                        strokeWidth = if (isMark) 4f else 2f
+                        start = Offset(x, centerY - if (isMark) 15.dp.toPx() else 8.dp.toPx()),
+                        end = Offset(x, centerY + if (isMark) 15.dp.toPx() else 8.dp.toPx()),
+                        strokeWidth = if (isMark) 3.dp.toPx() else 1.5.dp.toPx()
                     )
                 }
             }
         }
 
-        val pointerX = (animatedDeviation / 50f) * 100f
         Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
             val centerX = size.width / 2
             val centerY = size.height / 2
+            val maxOffset = maxOf(0f, minOf(100.dp.toPx(), size.width / 2 - 9.dp.toPx()))
+            val pointerX = (animatedDeviation / 50f) * maxOffset
 
             drawCircle(
                 color = pointerColor,
-                radius = 9f,
+                radius = 9.dp.toPx(),
                 center = Offset(centerX + pointerX, centerY)
             )
         }
@@ -362,10 +365,10 @@ fun PointerModern(
 
 @Composable
 fun StatusTextModern(
-    status: TunerStatus,
-    deviation: Float
+    status: TunerStatus
 ) {
     val (text, color) = when (status) {
+        TunerStatus.WAITING -> "请拨动琴弦" to Color.Gray
         TunerStatus.TOO_LOW -> "太低 ← 调紧" to TunerRed
         TunerStatus.IN_TUNE -> "✓ 准！" to TunerGreen
         TunerStatus.TOO_HIGH -> "太高 ← 调松" to TunerOrange

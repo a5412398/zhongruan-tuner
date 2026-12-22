@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.lobsterai.zhongruan_tuner"
     compileSdk = 34
+    buildToolsVersion = "34.0.0"
 
     defaultConfig {
         applicationId = "com.lobsterai.zhongruan_tuner"
@@ -49,6 +50,7 @@ dependencies {
     // Core Android
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.4")
     implementation("androidx.activity:activity-compose:1.9.1")
 
     // Compose BOM (Bill of Materials) for consistent versions

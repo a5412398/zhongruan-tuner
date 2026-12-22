@@ -11,15 +11,22 @@ class PitchDetector {
         private const val MAX_PERIOD = 44100 / 80
         private const val MIN_PERIOD = 44100 / 400
         private const val THRESHOLD = 0.15f
+        private const val MAX_ACCEPTABLE_CMND = 0.30f
+        private const val MIN_RMS = 0.005f
     }
 
     fun detectFrequency(audioData: ShortArray): Float? {
         try {
             if (audioData.size < MAX_PERIOD * 2) return null
-            
+
+            var sumSquares = 0f
             val floatData = FloatArray(audioData.size) { i ->
-                audioData[i] / 32768.0f
+                val sample = audioData[i] / 32768.0f
+                sumSquares += sample * sample
+                sample
             }
+            val rms = sqrt(sumSquares / audioData.size)
+            if (rms < MIN_RMS) return null
 
             val period = yin(floatData, MIN_PERIOD, MAX_PERIOD, THRESHOLD)
 
@@ -44,13 +51,21 @@ class PitchDetector {
         if (safeMaxPeriod <= safeMinPeriod) return -1f
         
         val difference = computeDifferenceFunction(data, safeMaxPeriod)
-        val cumulativeMeanNormalized = computeCumulativeMeanNormalizedDifference(difference, safeMinPeriod, safeMaxPeriod)
+        val cumulativeMeanNormalized = computeCumulativeMeanNormalizedDifference(
+            difference,
+            safeMaxPeriod
+        )
 
         var bestPeriod = -1
+        var bestValue = Float.MAX_VALUE
         for (tau in safeMinPeriod..safeMaxPeriod) {
             if (tau < cumulativeMeanNormalized.size && cumulativeMeanNormalized[tau] < threshold) {
-                if (tau + 1 < cumulativeMeanNormalized.size &&
-                    cumulativeMeanNormalized[tau] <= cumulativeMeanNormalized[tau + 1]) {
+                val nextValue = if (tau + 1 < cumulativeMeanNormalized.size) {
+                    cumulativeMeanNormalized[tau + 1]
+                } else {
+                    Float.MAX_VALUE
+                }
+                if (cumulativeMeanNormalized[tau] <= nextValue) {
                     bestPeriod = tau
                     break
                 }
@@ -58,13 +73,13 @@ class PitchDetector {
         }
 
         if (bestPeriod < 0) {
-            var minValue = Float.MAX_VALUE
             for (tau in safeMinPeriod..minOf(safeMaxPeriod, cumulativeMeanNormalized.size - 1)) {
-                if (cumulativeMeanNormalized[tau] < minValue) {
-                    minValue = cumulativeMeanNormalized[tau]
+                if (cumulativeMeanNormalized[tau] < bestValue) {
+                    bestValue = cumulativeMeanNormalized[tau]
                     bestPeriod = tau
                 }
             }
+            if (bestPeriod < 0 || bestValue > MAX_ACCEPTABLE_CMND) return -1f
         }
 
         if (bestPeriod < safeMinPeriod || bestPeriod > safeMaxPeriod) return -1f
@@ -91,7 +106,6 @@ class PitchDetector {
 
     private fun computeCumulativeMeanNormalizedDifference(
         difference: FloatArray,
-        minPeriod: Int,
         maxPeriod: Int
     ): FloatArray {
         val cmnd = FloatArray(difference.size)
@@ -101,7 +115,12 @@ class PitchDetector {
         val safeMax = minOf(maxPeriod, difference.size - 1)
         for (tau in 1..safeMax) {
             runningSum += difference[tau]
-            cmnd[tau] = difference[tau] / (runningSum / tau)
+            val meanDifference = runningSum / tau
+            cmnd[tau] = if (meanDifference > 1e-12f) {
+                difference[tau] / meanDifference
+            } else {
+                1f
+            }
         }
 
         return cmnd
@@ -136,17 +155,14 @@ class PitchDetector {
     }
 
     fun frequencyToPitchName(frequency: Float): String {
-        if (frequency <= 0) return "--"
-        
+        if (!frequency.isFinite() || frequency <= 0f) return "--"
+
         val noteNames = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
         val a4 = 440.0
-        val semitonesFromA4 = 12 * (ln(frequency / a4) / ln(2.0))
-        val noteIndex = ((semitonesFromA4 + 69).roundToInt() % 12 + 12) % 12
-        val octave = ((semitonesFromA4 + 69) / 12).roundToInt()
+        val semitonesFromA4 = 12.0 * (ln(frequency / a4) / ln(2.0))
+        val midiNote = (69.0 + semitonesFromA4).roundToInt()
+        val noteIndex = Math.floorMod(midiNote, 12)
+        val octave = Math.floorDiv(midiNote, 12) - 1
         return "${noteNames[noteIndex]}$octave"
-    }
-    
-    private fun Double.roundToInt(): Int = this.toInt().let { 
-        if (this - it >= 0.5) it + 1 else it 
     }
 }

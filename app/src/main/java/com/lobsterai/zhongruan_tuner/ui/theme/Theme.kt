@@ -25,7 +25,6 @@ private val DarkColorScheme = darkColorScheme(
 
 @Composable
 fun ZhongruanTunerTheme(
-    darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = DarkColorScheme

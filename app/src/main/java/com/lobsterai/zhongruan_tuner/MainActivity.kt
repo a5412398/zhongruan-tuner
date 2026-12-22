@@ -1,16 +1,22 @@
 package com.lobsterai.zhongruan_tuner
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -34,11 +40,17 @@ class MainActivity : ComponentActivity() {
 
     private var hasPermission by mutableStateOf(false)
     private var permissionRequested by mutableStateOf(false)
+    private var permissionDenied by mutableStateOf(false)
+    private var openSettingsRequired by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         hasPermission = isGranted
+        permissionRequested = false
+        permissionDenied = !isGranted
+        openSettingsRequired = !isGranted &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
         Log.i(TAG, "=== Permission result: $isGranted ===")
         if (isGranted) {
             Log.i(TAG, "Permission granted!")
@@ -66,19 +78,23 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    // 使用 LaunchedEffect 在 UI 渲染后请求权限
-                    if (!hasPermission && !permissionRequested) {
-                        Log.i(TAG, "Requesting permission from Composable")
-                        permissionRequested = true
-                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    LaunchedEffect(hasPermission) {
+                        if (!hasPermission && !permissionRequested && !permissionDenied) {
+                            requestMicrophonePermission()
+                        }
                     }
 
                     if (hasPermission) {
                         Log.i(TAG, "Showing TunerScreen")
                         TunerScreen()
                     } else {
-                        Log.i(TAG, "Showing permission request UI")
-                        PermissionRequestUI()
+                        PermissionRequestUI(
+                            permissionRequested = permissionRequested,
+                            permissionDenied = permissionDenied,
+                            openSettingsRequired = openSettingsRequired,
+                            onRequestPermission = ::requestMicrophonePermission,
+                            onOpenSettings = ::openAppSettings
+                        )
                     }
                 }
             }
@@ -94,15 +110,41 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.RECORD_AUDIO
         )
         val newHasPermission = (currentPermission == PackageManager.PERMISSION_GRANTED)
-        if (newHasPermission && !hasPermission) {
-            Log.i(TAG, "Permission granted in onResume")
-            hasPermission = true
+        if (newHasPermission != hasPermission) {
+            hasPermission = newHasPermission
         }
+        if (newHasPermission) {
+            permissionRequested = false
+            permissionDenied = false
+            openSettingsRequired = false
+        }
+    }
+
+    private fun requestMicrophonePermission() {
+        Log.i(TAG, "Requesting microphone permission")
+        permissionRequested = true
+        permissionDenied = false
+        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+        )
     }
 }
 
 @androidx.compose.runtime.Composable
-fun PermissionRequestUI() {
+fun PermissionRequestUI(
+    permissionRequested: Boolean,
+    permissionDenied: Boolean,
+    openSettingsRequired: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -113,14 +155,39 @@ fun PermissionRequestUI() {
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.error
         )
-        Text(
-            text = "请在弹出窗口中点击\"允许\"",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 16.dp)
-        )
-        CircularProgressIndicator(
-            modifier = Modifier.padding(top = 32.dp)
-        )
+        if (permissionRequested) {
+            Text(
+                text = "请在弹出窗口中点击\"允许\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            CircularProgressIndicator(
+                modifier = Modifier.padding(top = 32.dp)
+            )
+        } else if (permissionDenied) {
+            Text(
+                text = if (openSettingsRequired) {
+                    "请在系统设置中允许麦克风访问"
+                } else {
+                    "点击下方按钮重新授权"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            if (openSettingsRequired) {
+                Button(onClick = onOpenSettings) {
+                    Text("打开系统设置")
+                }
+            } else {
+                Button(onClick = onRequestPermission) {
+                    Text("允许使用麦克风")
+                }
+            }
+        } else {
+            CircularProgressIndicator()
+        }
     }
 }

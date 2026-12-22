@@ -24,10 +24,9 @@ class AudioRecorder(private val context: Context) {
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
     }
 
-    @Volatile
-    private var isRecording = false
-
-    @Volatile
+    private val stateLock = Any()
+    private var nextSessionId = 0L
+    private var activeSessionId: Long? = null
     private var audioRecord: AudioRecord? = null
 
     fun hasPermission(): Boolean {
@@ -38,80 +37,87 @@ class AudioRecorder(private val context: Context) {
     }
 
     fun getAudioFlow(): Flow<ShortArray> = flow {
-        if (!hasPermission()) {
-            Log.w(TAG, "No microphone permission")
-            return@flow
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("Microphone permission is required")
         }
 
-        val bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        if (bufferSize <= 0) {
-            Log.e(TAG, "Invalid buffer size: $bufferSize")
-            return@flow
+        val minBufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
+        if (minBufferSize <= 0) {
+            throw IllegalStateException("Invalid AudioRecord buffer size: $minBufferSize")
         }
 
-        val actualBufferSize = bufferSize * 2
-        val audioData = ShortArray(actualBufferSize)
+        val sessionId = synchronized(stateLock) {
+            nextSessionId += 1
+            activeSessionId = nextSessionId
+            nextSessionId
+        }
+
+        val bufferSizeInBytes = minBufferSize * 2
+        val audioData = ShortArray(bufferSizeInBytes / 2)
 
         var record: AudioRecord? = null
         try {
-            record = AudioRecord(
+            val newRecord = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 CHANNEL_CONFIG,
                 AUDIO_FORMAT,
-                actualBufferSize
+                bufferSizeInBytes
             )
+            record = newRecord
 
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord not initialized, state: ${record.state}")
-                record.release()
-                return@flow
+            if (newRecord.state != AudioRecord.STATE_INITIALIZED) {
+                throw IllegalStateException("AudioRecord not initialized: ${newRecord.state}")
             }
 
-            audioRecord = record
-            isRecording = true
-
-            record.startRecording()
+            synchronized(stateLock) {
+                if (activeSessionId != sessionId) return@flow
+                audioRecord = newRecord
+                newRecord.startRecording()
+            }
+            if (newRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("AudioRecord failed to start")
+            }
             Log.d(TAG, "Recording started")
 
-            while (isRecording && currentCoroutineContext().isActive) {
-                val readSize = record.read(audioData, 0, audioData.size)
+            while (
+                currentCoroutineContext().isActive &&
+                synchronized(stateLock) { activeSessionId == sessionId }
+            ) {
+                val readSize = newRecord.read(audioData, 0, audioData.size)
                 if (readSize > 0) {
                     emit(audioData.copyOfRange(0, readSize))
                 } else if (readSize < 0) {
-                    Log.e(TAG, "Read error: $readSize")
-                    break
+                    if (!currentCoroutineContext().isActive) break
+                    throw IllegalStateException("AudioRecord read failed: $readSize")
                 }
             }
-        } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException: ${e.message}")
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception: ${e.message}")
         } finally {
-            isRecording = false
-            try {
-                record?.apply {
-                    if (state == AudioRecord.STATE_INITIALIZED) {
-                        try {
-                            stop()
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error stopping: ${e.message}")
-                        }
-                    }
-                    release()
+            synchronized(stateLock) {
+                if (activeSessionId == sessionId) {
+                    activeSessionId = null
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error releasing: ${e.message}")
+                if (audioRecord === record) {
+                    audioRecord = null
+                }
             }
-            audioRecord = null
+            releaseRecord(record)
             Log.d(TAG, "Recording stopped")
         }
     }.flowOn(Dispatchers.IO)
 
     fun stop() {
         Log.d(TAG, "stop() called")
-        isRecording = false
-        val record = audioRecord
+        val record = synchronized(stateLock) {
+            activeSessionId = null
+            val current = audioRecord
+            audioRecord = null
+            current
+        }
         if (record != null) {
             try {
                 if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -120,6 +126,22 @@ class AudioRecorder(private val context: Context) {
             } catch (e: Exception) {
                 Log.e(TAG, "Error stopping record: ${e.message}")
             }
+        }
+    }
+
+    private fun releaseRecord(record: AudioRecord?) {
+        if (record == null) return
+        try {
+            if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                record.stop()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping: ${e.message}")
+        }
+        try {
+            record.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error releasing: ${e.message}")
         }
     }
 }
