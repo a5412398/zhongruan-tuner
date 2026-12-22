@@ -54,8 +54,12 @@
 
 4. **下载 APK**
    - 构建完成后，点击最新的构建记录
-   - 在 "Artifacts" 部分下载 `app-debug.zip` 或 `app-release-unsigned.zip`
-   - 解压后得到 APK 文件
+   - 在 "Artifacts" 部分下载 `app-debug.zip`，用于开发测试
+   - 正式版本请从仓库的 **Releases** 页面下载已签名的 APK
+
+5. **发布正式版本**
+   - 推送 `v1.0.1` 这类版本标签后，GitHub Actions 会自动构建并发布签名 APK
+   - Release 签名信息保存在 GitHub Secrets 中，不会提交到仓库
 
 ### 方法二：本地构建（需要 Android Studio）
 
@@ -84,14 +88,14 @@
    ./gradlew assembleDebug
    ```
 
-   **Release 版本** (用于发布):
+   **Release 版本** (用于发布，需要配置 Release 签名环境变量):
    ```bash
    ./gradlew assembleRelease
    ```
 
 4. **APK 位置**
    - Debug: `app/build/outputs/apk/debug/app-debug.apk`
-   - Release: `app/build/outputs/apk/release/app-release-unsigned.apk`
+   - Signed Release: `app/build/outputs/apk/release/app-release.apk`
 
 ### 安装到手机
 
@@ -163,7 +167,7 @@ zhongruan-tuner/
 ## 开发信息
 
 - **创建日期**: 2026-03-01
-- **版本**: 1.0.0
+- **版本**: 1.0.1
 - **开发者**: LobsterAI
 
 ## 许可证
